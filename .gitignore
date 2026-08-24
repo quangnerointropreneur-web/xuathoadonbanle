@@ -13,6 +13,7 @@
 
 # next.js
 /.next/
+/.open-next/
 /.vinext/
 /out/
 
@@ -29,14 +30,14 @@ yarn-error.log*
 # local environment
 .env*
 !.env.example
+.dev.vars*
 
 # deployment and generated files
 .vercel
 next-env.d.ts
-/dist/
-/.wrangler/
 /outputs/
 /work/
+/.wrangler/
 /.firebase/
 firebase-debug.log*
 firestore-debug.log*

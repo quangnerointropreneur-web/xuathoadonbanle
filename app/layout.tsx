@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'https://hoadonbanle-ce534.web.app'),
+  metadataBase: new URL('https://quangnerointropreneur-web.github.io/xuathoadonbanle/'),
   title: 'NERO Invoice — Tạo hóa đơn bán lẻ',
   description: 'Tạo, quản lý và xuất hóa đơn bán lẻ nhanh chóng.',
   openGraph: {

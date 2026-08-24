@@ -1,6 +1,83 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function profileExists() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+    function profile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function activeUser() {
+      return profileExists() && profile().active == true;
+    }
+    function admin() {
+      return activeUser() && profile().role == 'ADMIN';
+    }
+    function ownPartner(partnerId) {
+      return activeUser() && profile().partnerId == partnerId;
+    }
+    match /system/setup {
+      allow get: if true;
+      allow create: if false;
+      allow update: if admin();
+      allow delete: if false;
+    }
+
+    match /loginIndex/{loginId} {
+      allow get: if true;
+      allow list: if admin();
+      allow create: if admin();
+      allow update, delete: if admin();
+    }
+
+    match /users/{userId} {
+      allow read: if admin() || (activeUser() && request.auth.uid == userId);
+      allow create: if admin();
+      allow update: if admin();
+      allow delete: if false;
+    }
+
+    match /partners/{partnerId} {
+      allow read: if admin() || ownPartner(partnerId);
+      allow create, delete: if admin();
+      allow update: if admin() || (ownPartner(partnerId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['invoice_used', 'updated_at'])
+        && request.resource.data.invoice_used == resource.data.invoice_used + 1
+        && request.resource.data.invoice_used <= resource.data.invoice_limit
+        && resource.data.active == true);
+    }
+
+    match /invoices/{invoiceId} {
+      allow read: if admin() || (activeUser() && resource.data.partner_id == profile().partnerId);
+      allow create: if activeUser()
+        && (admin() || request.resource.data.partner_id == profile().partnerId)
+        && request.resource.data.id == invoiceId
+        && request.resource.data.total is number
+        && request.resource.data.items is list
+        && request.resource.data.items.size() > 0
+        && request.resource.data.items.size() <= 100;
+      allow update, delete: if false;
+    }
+
+    match /partnerAssets/{assetId} {
+      allow get: if admin() || (activeUser() && assetId.matches('^' + profile().partnerId + '_(logo|signature|qr)$'));
+      allow list: if admin();
+      allow create, update: if admin()
+        && request.resource.data.partnerId is string
+        && request.resource.data.type in ['logo', 'signature', 'qr']
+        && request.resource.data.dataUrl is string
+        && request.resource.data.dataUrl.size() <= 900000;
+      allow delete: if admin();
+    }
+
+    match /quotaLogs/{logId} {
+      allow read, create, update: if admin();
+      allow delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

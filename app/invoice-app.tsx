@@ -3,14 +3,15 @@
 /* eslint-disable @next/next/no-img-element -- Invoice assets use tokenized dynamic URLs and must remain raw images for HTML-to-image export. */
 
 import { useEffect, useMemo, useState } from 'react';
+import { signOut } from 'firebase/auth';
+import { auth } from '@/lib/firebase-client';
+import {
+  addQuota as addPartnerQuota, createPartner as createPartnerAccount, deleteAsset, loadDashboard as fetchDashboard,
+  resetPartnerPassword, saveBranding, saveInvoice, togglePartner as setPartnerActive, uploadAsset,
+  type Invoice, type Partner,
+} from '@/lib/data-client';
 
 type Item = { id: number; name: string; quantity: number; unitPrice: number };
-type Partner = {
-  id: string; username: string; display_name: string; invoice_prefix: string; tagline?: string; phone?: string; email?: string;
-  logo_url?: string; address?: string; tax_code?: string; signer_name?: string; signature_url?: string; bank_name?: string; bank_account?: string; bank_account_name?: string; qr_url?: string;
-  invoice_limit: number; invoice_used: number; active: number;
-};
-type Invoice = { id: string; invoice_number: string; invoice_date: string; customer_name: string; phone?: string; total: number; exported: number };
 const currency = new Intl.NumberFormat('vi-VN');
 const localDate = () => {
   const now = new Date();
@@ -36,7 +37,7 @@ export default function InvoiceApp() {
   const [exporting, setExporting] = useState(false);
   const [exportedNumber, setExportedNumber] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const fallbackPartner: Partner = { id:'demo-partner', username:'demo.partner', display_name:'CỬA HÀNG MẪU MINH AN', invoice_prefix:'DEMO', phone:'0900 000 000', email:'hello@example.com', address:'123 Đường Mẫu, Hà Nội, Việt Nam', signer_name:'Nguyễn Văn A', bank_name:'NGÂN HÀNG MẪU', bank_account:'0000 000 000', bank_account_name:'NGUYEN VAN A', invoice_limit:100, invoice_used:0, active:1 };
+  const fallbackPartner: Partner = { id:'demo-partner', user_id:'demo-user', username:'demo.partner', display_name:'CỬA HÀNG MẪU MINH AN', invoice_prefix:'DEMO', phone:'0900 000 000', email:'hello@example.com', address:'123 Đường Mẫu, Hà Nội, Việt Nam', signer_name:'Nguyễn Văn A', bank_name:'NGÂN HÀNG MẪU', bank_account:'0000 000 000', bank_account_name:'NGUYEN VAN A', invoice_limit:100, invoice_used:0, active:true };
   const partner = partners.find((item) => item.id === selectedPartnerId) ?? partners[0] ?? fallbackPartner;
   const invoiceNumber = exportedNumber ?? `${partner.invoice_prefix}.${invoiceDate.replaceAll('-', '')}.${String(partner.invoice_used + 1).padStart(4, '0')}`;
   const subtotal = useMemo(() => items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0), [items]);
@@ -44,32 +45,22 @@ export default function InvoiceApp() {
   const total = subtotal - discountAmount;
 
   const loadDashboard = async () => {
-    const response = await fetch('/api/dashboard', { cache: 'no-store' });
-    const data = await response.json() as { error?: string; role?: 'ADMIN' | 'PARTNER'; partners?: Partner[]; invoices?: Invoice[] };
-    if (response.status === 401) { window.location.reload(); return; }
-    if (!response.ok) { setNotice(data.error ?? 'Không thể tải dữ liệu.'); return; }
-    setRole(data.role ?? 'PARTNER'); setPartners(data.partners ?? []); setInvoices(data.invoices ?? []);
+    try {
+      const data = await fetchDashboard();
+      setRole(data.role); setPartners(data.partners); setInvoices(data.invoices);
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Không thể tải dữ liệu.'); }
   };
 
   useEffect(() => {
     let active = true;
-    void fetch('/api/dashboard', { cache: 'no-store' })
-      .then(async (response) => ({ response, data: await response.json() as { error?: string; role?: 'ADMIN' | 'PARTNER'; partners?: Partner[]; invoices?: Invoice[] } }))
-      .then(({ response, data }) => {
-        if (!active) return;
-        if (response.status === 401) { window.location.reload(); return; }
-        if (!response.ok) { setNotice(data.error ?? 'Không thể tải dữ liệu.'); return; }
-        setRole(data.role ?? 'PARTNER');
-        setPartners(data.partners ?? []);
-        setInvoices(data.invoices ?? []);
-      })
+    void fetchDashboard()
+      .then((data) => { if (active) { setRole(data.role); setPartners(data.partners); setInvoices(data.invoices); } })
       .catch(() => { if (active) setNotice('Không thể tải dữ liệu.'); });
     return () => { active = false; };
   }, []);
 
   const logout = async () => {
-    await fetch('/api/auth/logout', { method:'POST' });
-    window.location.reload();
+    await signOut(auth);
   };
 
   const updateItem = (id: number, patch: Partial<Item>) => setItems((all) => all.map((item) => item.id === id ? { ...item, ...patch } : item));
@@ -95,11 +86,9 @@ export default function InvoiceApp() {
     setExporting(true); setNotice(null);
     try {
       if (!exportedNumber) {
-        const response = await fetch('/api/invoices/export', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ partnerId:partner.id, invoiceDate, customer, items, discountType, discountValue:discount }) });
-        const data = await response.json() as { error?:string; invoice?:{ invoiceNumber:string } };
-        if (!response.ok || !data.invoice) throw new Error(data.error ?? 'Không thể xuất hóa đơn.');
-        setExportedNumber(data.invoice.invoiceNumber);
-        setNotice(`Đã lưu và xuất ${data.invoice.invoiceNumber}. Quota chỉ được trừ một lần.`);
+        const data = await saveInvoice({ partner, invoiceDate, customer, items, discountType, discountValue:discount });
+        setExportedNumber(data.invoiceNumber);
+        setNotice(`Đã lưu và xuất ${data.invoiceNumber}. Quota chỉ được trừ một lần.`);
         await loadDashboard();
       }
       await renderExport(mode);
@@ -217,24 +206,20 @@ function PartnerAdmin({ partners, onUpdated, onEdit }: { partners: Partner[]; on
   const [form, setForm] = useState({ displayName:'', username:'', password:'', email:'', prefix:'', invoiceLimit:100 });
   const addQuota = async (partnerId: string, amount: number) => {
     setBusy(partnerId); setMessage('');
-    const response = await fetch('/api/partners/quota', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ partnerId, amount, note:`Admin +${amount} invoices` }) });
-    const data = await response.json() as { error?:string };
-    if (!response.ok) setMessage(data.error ?? 'Không thể cập nhật quota.'); else { setMessage(`Đã cấp thêm ${amount} lượt.`); await onUpdated(); }
+    try { await addPartnerQuota(partnerId, amount); setMessage(`Đã cấp thêm ${amount} lượt.`); await onUpdated(); }
+    catch (error) { setMessage(error instanceof Error ? error.message : 'Không thể cập nhật quota.'); }
     setBusy(null);
   };
   const createPartner = async (event: React.FormEvent) => {
     event.preventDefault(); setBusy('create'); setMessage('');
-    const response = await fetch('/api/partners', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(form) });
-    const data = await response.json() as { error?:string };
-    if (!response.ok) setMessage(data.error ?? 'Không thể tạo đối tác.');
-    else { setMessage(`Đã tạo tài khoản ${form.username}. Khách có thể đăng nhập bằng ID và mật khẩu bạn vừa đặt.`); setShowCreate(false); setForm({ displayName:'',username:'',password:'',email:'',prefix:'',invoiceLimit:100 }); await onUpdated(); }
+    try { await createPartnerAccount(form); setMessage(`Đã tạo tài khoản ${form.username}. Khách có thể đăng nhập bằng ID và mật khẩu bạn vừa đặt.`); setShowCreate(false); setForm({ displayName:'',username:'',password:'',email:'',prefix:'',invoiceLimit:100 }); await onUpdated(); }
+    catch (error) { setMessage(error instanceof Error ? error.message : 'Không thể tạo đối tác.'); }
     setBusy(null);
   };
   const togglePartner = async (partner: Partner) => {
     setBusy(partner.id); setMessage('');
-    const response = await fetch('/api/partners', { method:'PATCH', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ partnerId:partner.id, active:!partner.active }) });
-    const data = await response.json() as { error?:string };
-    if (!response.ok) setMessage(data.error ?? 'Không thể cập nhật trạng thái.'); else { setMessage(partner.active ? 'Đã khóa tài khoản.' : 'Đã mở lại tài khoản.'); await onUpdated(); }
+    try { await setPartnerActive(partner); setMessage(partner.active ? 'Đã khóa tài khoản.' : 'Đã mở lại tài khoản.'); await onUpdated(); }
+    catch (error) { setMessage(error instanceof Error ? error.message : 'Không thể cập nhật trạng thái.'); }
     setBusy(null);
   };
   return <section className="content-page">
@@ -260,26 +245,21 @@ function PartnerSettings({ partner, onUpdated }: { partner: Partner; onUpdated: 
   const [message, setMessage] = useState('');
   const save = async (event: React.FormEvent) => {
     event.preventDefault(); setBusy(true); setMessage('');
-    const response = await fetch('/api/partners', { method:'PATCH', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ partnerId:partner.id, branding:form }) });
-    const data = await response.json() as { error?:string };
-    if (!response.ok) setMessage(data.error ?? 'Không thể lưu thông tin.'); else { setMessage('Đã lưu. Mẫu hóa đơn mới sẽ dùng thông tin này.'); await onUpdated(); }
+    try { await saveBranding(partner.id, form); setMessage('Đã lưu. Mẫu hóa đơn mới sẽ dùng thông tin này.'); await onUpdated(); }
+    catch (error) { setMessage(error instanceof Error ? error.message : 'Không thể lưu thông tin.'); }
     setBusy(false);
   };
   const upload = async (file: File, type: 'logo' | 'signature' | 'qr') => {
     setBusy(true); setMessage(`Đang tải ${type === 'logo' ? 'logo' : type === 'signature' ? 'chữ ký' : 'QR'}...`);
-    const body = new FormData(); body.set('partnerId', partner.id); body.set('type', type); body.set('file', file);
-    const response = await fetch('/api/partners/assets', { method:'POST', body });
-    const data = await response.json() as { error?:string; url?:string };
-    if (!response.ok || !data.url) setMessage(data.error ?? 'Không thể tải ảnh.');
-    else { const key = type === 'logo' ? 'logoUrl' : type === 'signature' ? 'signatureUrl' : 'qrUrl'; setForm((current) => ({ ...current, [key]:data.url! })); setMessage('Ảnh đã tải lên. Bấm “Lưu thông tin hóa đơn” để áp dụng.'); }
+    try { const url = await uploadAsset(partner.id, type, file); const key = type === 'logo' ? 'logoUrl' : type === 'signature' ? 'signatureUrl' : 'qrUrl'; setForm((current) => ({ ...current, [key]:url })); setMessage('Ảnh đã tải lên và được áp dụng.'); }
+    catch (error) { setMessage(error instanceof Error ? error.message : 'Không thể tải ảnh.'); }
     setBusy(false);
   };
 
   const resetPassword = async (event:React.FormEvent) => {
     event.preventDefault(); setBusy(true); setMessage('');
-    const response = await fetch('/api/partners', { method:'PATCH', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ partnerId:partner.id, password:newPassword }) });
-    const data = await response.json() as { error?:string };
-    if (!response.ok) setMessage(data.error ?? 'Không thể đổi mật khẩu.'); else { setMessage(`Đã đặt mật khẩu mới cho ${partner.username}. Các phiên đăng nhập cũ đã được đăng xuất.`); setNewPassword(''); }
+    try { await resetPartnerPassword(partner, newPassword); setMessage(`Đã đặt mật khẩu mới cho ${partner.username}. Mật khẩu cũ không còn truy cập được dữ liệu.`); setNewPassword(''); await onUpdated(); }
+    catch (error) { setMessage(error instanceof Error ? error.message : 'Không thể đổi mật khẩu.'); }
     setBusy(false);
   };
 
@@ -288,9 +268,9 @@ function PartnerSettings({ partner, onUpdated }: { partner: Partner; onUpdated: 
     {message && <div className="inline-message">{message}</div>}
     <form className="credential-card" onSubmit={(event) => void resetPassword(event)}><div><span className="eyebrow">Tài khoản đăng nhập</span><h3>{partner.username}</h3><p>Admin có thể đặt lại mật khẩu; khách sẽ bị đăng xuất khỏi các phiên cũ.</p></div><Field label="Mật khẩu mới" required><input type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="Tối thiểu 10 ký tự" minLength={10} maxLength={128} /></Field><button disabled={busy || !newPassword} className="page-primary" type="submit">Đặt lại mật khẩu</button></form>
     <form id="partner-settings-form" onSubmit={(event) => void save(event)} className="settings-grid">
-      <div className="settings-card"><div className="settings-card-title"><span>01</span><div><h3>Thương hiệu</h3><p>Tên và thông tin nhận diện ở đầu/cuối hóa đơn.</p></div></div><div className="field-grid two"><Field label="Tên hiển thị" required><input value={form.displayName} onChange={(e) => setForm({ ...form, displayName:e.target.value })} /></Field><Field label="Prefix số hóa đơn" required><input value={form.prefix} onChange={(e) => setForm({ ...form, prefix:e.target.value.toUpperCase() })} /></Field></div><AssetField label="Logo thương hiệu" value={form.logoUrl} onFile={(file) => void upload(file, 'logo')} onClear={() => setForm({ ...form, logoUrl:'' })} /></div>
-      <div className="settings-card"><div className="settings-card-title"><span>02</span><div><h3>Thông tin liên hệ</h3><p>Hiển thị trong footer và phần thông tin đơn vị bán.</p></div></div><div className="field-grid two"><Field label="Số điện thoại"><input value={form.phone} onChange={(e) => setForm({ ...form, phone:e.target.value })} /></Field><Field label="Email"><input type="email" value={form.email} onChange={(e) => setForm({ ...form, email:e.target.value })} /></Field><Field label="Mã số thuế"><input value={form.taxCode} onChange={(e) => setForm({ ...form, taxCode:e.target.value })} /></Field><Field label="Tên người lập hóa đơn"><input value={form.signerName} onChange={(e) => setForm({ ...form, signerName:e.target.value })} /></Field></div><Field label="Địa chỉ"><textarea rows={3} value={form.address} onChange={(e) => setForm({ ...form, address:e.target.value })} /></Field><AssetField label="Ảnh chữ ký" value={form.signatureUrl} onFile={(file) => void upload(file, 'signature')} onClear={() => setForm({ ...form, signatureUrl:'' })} /></div>
-      <div className="settings-card payment-settings"><div className="settings-card-title"><span>03</span><div><h3>Thông tin thanh toán</h3><p>Để trống toàn bộ nếu không muốn hiển thị khu vực này.</p></div></div><div className="field-grid two"><Field label="Tên ngân hàng"><input value={form.bankName} onChange={(e) => setForm({ ...form, bankName:e.target.value })} placeholder="Ngân hàng Mẫu" /></Field><Field label="Số tài khoản"><input value={form.bankAccount} onChange={(e) => setForm({ ...form, bankAccount:e.target.value })} /></Field></div><Field label="Chủ tài khoản"><input value={form.bankAccountName} onChange={(e) => setForm({ ...form, bankAccountName:e.target.value })} /></Field><AssetField label="QR thanh toán" value={form.qrUrl} onFile={(file) => void upload(file, 'qr')} onClear={() => setForm({ ...form, qrUrl:'' })} /></div>
+      <div className="settings-card"><div className="settings-card-title"><span>01</span><div><h3>Thương hiệu</h3><p>Tên và thông tin nhận diện ở đầu/cuối hóa đơn.</p></div></div><div className="field-grid two"><Field label="Tên hiển thị" required><input value={form.displayName} onChange={(e) => setForm({ ...form, displayName:e.target.value })} /></Field><Field label="Prefix số hóa đơn" required><input value={form.prefix} onChange={(e) => setForm({ ...form, prefix:e.target.value.toUpperCase() })} /></Field></div><AssetField label="Logo thương hiệu" value={form.logoUrl} onFile={(file) => void upload(file, 'logo')} onClear={() => { void deleteAsset(partner.id, 'logo'); setForm({ ...form, logoUrl:'' }); }} /></div>
+      <div className="settings-card"><div className="settings-card-title"><span>02</span><div><h3>Thông tin liên hệ</h3><p>Hiển thị trong footer và phần thông tin đơn vị bán.</p></div></div><div className="field-grid two"><Field label="Số điện thoại"><input value={form.phone} onChange={(e) => setForm({ ...form, phone:e.target.value })} /></Field><Field label="Email"><input type="email" value={form.email} onChange={(e) => setForm({ ...form, email:e.target.value })} /></Field><Field label="Mã số thuế"><input value={form.taxCode} onChange={(e) => setForm({ ...form, taxCode:e.target.value })} /></Field><Field label="Tên người lập hóa đơn"><input value={form.signerName} onChange={(e) => setForm({ ...form, signerName:e.target.value })} /></Field></div><Field label="Địa chỉ"><textarea rows={3} value={form.address} onChange={(e) => setForm({ ...form, address:e.target.value })} /></Field><AssetField label="Ảnh chữ ký" value={form.signatureUrl} onFile={(file) => void upload(file, 'signature')} onClear={() => { void deleteAsset(partner.id, 'signature'); setForm({ ...form, signatureUrl:'' }); }} /></div>
+      <div className="settings-card payment-settings"><div className="settings-card-title"><span>03</span><div><h3>Thông tin thanh toán</h3><p>Để trống toàn bộ nếu không muốn hiển thị khu vực này.</p></div></div><div className="field-grid two"><Field label="Tên ngân hàng"><input value={form.bankName} onChange={(e) => setForm({ ...form, bankName:e.target.value })} placeholder="Ngân hàng Mẫu" /></Field><Field label="Số tài khoản"><input value={form.bankAccount} onChange={(e) => setForm({ ...form, bankAccount:e.target.value })} /></Field></div><Field label="Chủ tài khoản"><input value={form.bankAccountName} onChange={(e) => setForm({ ...form, bankAccountName:e.target.value })} /></Field><AssetField label="QR thanh toán" value={form.qrUrl} onFile={(file) => void upload(file, 'qr')} onClear={() => { void deleteAsset(partner.id, 'qr'); setForm({ ...form, qrUrl:'' }); }} /></div>
     </form>
   </section>;
 }
