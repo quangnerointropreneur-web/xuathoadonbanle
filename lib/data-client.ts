@@ -87,14 +87,16 @@ export async function togglePartner(partner:Partner) {
   batch.update(doc(db, 'partners', partner.id), { active, updated_at:now() }); batch.update(doc(db, 'users', partner.user_id), { active }); await batch.commit();
 }
 
-export async function saveBranding(partnerId:string, form:BrandingForm) {
-  const displayName = form.displayName.trim(); const prefix = form.prefix.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0,10);
-  if (!displayName || !prefix) throw new Error('Tên hiển thị hoặc prefix không hợp lệ.');
-  await updateDoc(doc(db, 'partners', partnerId), {
-    display_name:displayName.slice(0,120), invoice_prefix:prefix, phone:clean(form.phone,50), email:clean(form.email,120), address:clean(form.address),
+export async function saveBranding(partnerId:string, form:BrandingForm, canEditBrand:boolean) {
+  const contactAndPayment = {
+    phone:clean(form.phone,50), email:clean(form.email,120), address:clean(form.address),
     tax_code:clean(form.taxCode,50), signer_name:clean(form.signerName,120), bank_name:clean(form.bankName,120), bank_account:clean(form.bankAccount,80),
     bank_account_name:clean(form.bankAccountName,120), updated_at:now(),
-  });
+  };
+  if (!canEditBrand) { await updateDoc(doc(db, 'partners', partnerId), contactAndPayment); return; }
+  const displayName = form.displayName.trim(); const prefix = form.prefix.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0,10);
+  if (!displayName || !prefix) throw new Error('Tên hiển thị hoặc prefix không hợp lệ.');
+  await updateDoc(doc(db, 'partners', partnerId), { ...contactAndPayment, display_name:displayName.slice(0,120), invoice_prefix:prefix });
 }
 
 export async function uploadAsset(partnerId:string, type:'logo'|'signature'|'qr', file:File) {

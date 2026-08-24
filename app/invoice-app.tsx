@@ -105,13 +105,13 @@ export default function InvoiceApp() {
           <button onClick={() => setScreen('invoices')} className={`rail-button ${screen === 'invoices' ? 'active' : ''}`} aria-label="Danh sách hóa đơn">▤</button>
           {role === 'ADMIN' && <button onClick={() => setScreen('partners')} className={`rail-button ${screen === 'partners' ? 'active' : ''}`} aria-label="Đối tác">♙</button>}
         </nav>
-        {role === 'ADMIN' && <button onClick={() => setScreen('settings')} className={`rail-button rail-bottom ${screen === 'settings' ? 'active' : ''}`} aria-label="Thông tin hóa đơn">⚙</button>}
+        <button onClick={() => setScreen('settings')} className={`rail-button rail-bottom ${screen === 'settings' ? 'active' : ''}`} aria-label={role === 'ADMIN' ? 'Thông tin hóa đơn' : 'Thông tin cửa hàng'}>⚙</button>
       </aside>
 
       <section className="workspace">
         <header className="topbar">
           <div><span className="eyebrow">{role === 'ADMIN' ? 'Quản trị hệ thống' : 'Hóa đơn bán lẻ'}</span><h1>{screen === 'create' ? 'Tạo hóa đơn' : screen === 'invoices' ? 'Hóa đơn đã tạo' : screen === 'partners' ? 'Quản lý đối tác' : 'Thông tin hóa đơn'}</h1></div>
-          <div className="topbar-actions"><div className="quota-chip"><i /> Còn <strong>{Math.max(0, partner.invoice_limit - partner.invoice_used)}</strong> lượt xuất</div><button onClick={role === 'ADMIN' ? () => setScreen('settings') : undefined} className="avatar" aria-label={role === 'ADMIN' ? 'Thông tin hóa đơn' : 'Tài khoản đối tác'}>{partner.display_name.charAt(0)}</button><button className="logout-button" onClick={() => void logout()}>Đăng xuất</button></div>
+          <div className="topbar-actions"><div className="quota-chip"><i /> Còn <strong>{Math.max(0, partner.invoice_limit - partner.invoice_used)}</strong> lượt xuất</div><button onClick={() => setScreen('settings')} className="avatar" aria-label={role === 'ADMIN' ? 'Thông tin hóa đơn' : 'Thông tin cửa hàng'}>{partner.display_name.charAt(0)}</button><button className="logout-button" onClick={() => void logout()}>Đăng xuất</button></div>
         </header>
 
         {notice && <button className="notice" onClick={() => setNotice(null)}>{notice}<span>×</span></button>}
@@ -167,7 +167,7 @@ export default function InvoiceApp() {
 
         {screen === 'invoices' && <InvoiceHistory invoices={invoices} onCreate={() => setScreen('create')} />}
         {screen === 'partners' && role === 'ADMIN' && <PartnerAdmin partners={partners} onUpdated={loadDashboard} onEdit={(partnerId) => { setSelectedPartnerId(partnerId); setScreen('settings'); }} />}
-        {screen === 'settings' && role === 'ADMIN' && <PartnerSettings key={partner.id} partner={partner} onUpdated={loadDashboard} />}
+        {screen === 'settings' && <PartnerSettings key={partner.id} partner={partner} role={role} onUpdated={loadDashboard} />}
 
         {screen === 'create' && <footer className="action-bar">
           <div className="save-status"><span>✓</span><p><strong>Bản nháp đã được lưu</strong><small>Cập nhật vừa xong</small></p></div>
@@ -233,7 +233,8 @@ function PartnerAdmin({ partners, onUpdated, onEdit }: { partners: Partner[]; on
   </section>;
 }
 
-function PartnerSettings({ partner, onUpdated }: { partner: Partner; onUpdated: () => Promise<void> }) {
+function PartnerSettings({ partner, role, onUpdated }: { partner: Partner; role:'ADMIN'|'PARTNER'; onUpdated: () => Promise<void> }) {
+  const isAdmin = role === 'ADMIN';
   const fromPartner = (item: Partner) => ({
     displayName:item.display_name ?? '', prefix:item.invoice_prefix ?? '', logoUrl:item.logo_url ?? '', phone:item.phone ?? '', email:item.email ?? '',
     address:item.address ?? '', taxCode:item.tax_code ?? '', signerName:item.signer_name ?? '', signatureUrl:item.signature_url ?? '', bankName:item.bank_name ?? '',
@@ -245,7 +246,7 @@ function PartnerSettings({ partner, onUpdated }: { partner: Partner; onUpdated: 
   const [message, setMessage] = useState('');
   const save = async (event: React.FormEvent) => {
     event.preventDefault(); setBusy(true); setMessage('');
-    try { await saveBranding(partner.id, form); setMessage('Đã lưu. Mẫu hóa đơn mới sẽ dùng thông tin này.'); await onUpdated(); }
+    try { await saveBranding(partner.id, form, isAdmin); setMessage('Đã lưu. Mẫu hóa đơn mới sẽ dùng thông tin này.'); await onUpdated(); }
     catch (error) { setMessage(error instanceof Error ? error.message : 'Không thể lưu thông tin.'); }
     setBusy(false);
   };
@@ -264,13 +265,13 @@ function PartnerSettings({ partner, onUpdated }: { partner: Partner; onUpdated: 
   };
 
   return <section className="content-page settings-page">
-    <div className="page-intro"><div><span className="eyebrow">Cấu hình theo đối tác</span><h2>Thông tin hiển thị trên hóa đơn</h2><p>Đang chỉnh cho <strong>{partner.display_name}</strong>. Hóa đơn đã xuất trước đây vẫn giữ nguyên snapshot cũ.</p></div><button form="partner-settings-form" disabled={busy} className="page-primary" type="submit">{busy ? 'Đang xử lý...' : 'Lưu thông tin hóa đơn'}</button></div>
+    <div className="page-intro"><div><span className="eyebrow">{isAdmin ? 'Cấu hình theo đối tác' : 'Cài đặt cửa hàng'}</span><h2>Thông tin hiển thị trên hóa đơn</h2><p>{isAdmin ? 'Đang chỉnh cho' : 'Bạn đang cập nhật'} <strong>{partner.display_name}</strong>. Hóa đơn đã xuất trước đây vẫn giữ nguyên snapshot cũ.</p></div><button form="partner-settings-form" disabled={busy} className="page-primary" type="submit">{busy ? 'Đang xử lý...' : 'Lưu thông tin hóa đơn'}</button></div>
     {message && <div className="inline-message">{message}</div>}
-    <form className="credential-card" onSubmit={(event) => void resetPassword(event)}><div><span className="eyebrow">Tài khoản đăng nhập</span><h3>{partner.username}</h3><p>Admin có thể đặt lại mật khẩu; khách sẽ bị đăng xuất khỏi các phiên cũ.</p></div><Field label="Mật khẩu mới" required><input type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="Tối thiểu 10 ký tự" minLength={10} maxLength={128} /></Field><button disabled={busy || !newPassword} className="page-primary" type="submit">Đặt lại mật khẩu</button></form>
+    {isAdmin && <form className="credential-card" onSubmit={(event) => void resetPassword(event)}><div><span className="eyebrow">Tài khoản đăng nhập</span><h3>{partner.username}</h3><p>Admin có thể đặt lại mật khẩu; khách sẽ bị đăng xuất khỏi các phiên cũ.</p></div><Field label="Mật khẩu mới" required><input type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="Tối thiểu 10 ký tự" minLength={10} maxLength={128} /></Field><button disabled={busy || !newPassword} className="page-primary" type="submit">Đặt lại mật khẩu</button></form>}
     <form id="partner-settings-form" onSubmit={(event) => void save(event)} className="settings-grid">
-      <div className="settings-card"><div className="settings-card-title"><span>01</span><div><h3>Thương hiệu</h3><p>Tên và thông tin nhận diện ở đầu/cuối hóa đơn.</p></div></div><div className="field-grid two"><Field label="Tên hiển thị" required><input value={form.displayName} onChange={(e) => setForm({ ...form, displayName:e.target.value })} /></Field><Field label="Prefix số hóa đơn" required><input value={form.prefix} onChange={(e) => setForm({ ...form, prefix:e.target.value.toUpperCase() })} /></Field></div><AssetField label="Logo thương hiệu" value={form.logoUrl} onFile={(file) => void upload(file, 'logo')} onClear={() => { void deleteAsset(partner.id, 'logo'); setForm({ ...form, logoUrl:'' }); }} /></div>
-      <div className="settings-card"><div className="settings-card-title"><span>02</span><div><h3>Thông tin liên hệ</h3><p>Hiển thị trong footer và phần thông tin đơn vị bán.</p></div></div><div className="field-grid two"><Field label="Số điện thoại"><input value={form.phone} onChange={(e) => setForm({ ...form, phone:e.target.value })} /></Field><Field label="Email"><input type="email" value={form.email} onChange={(e) => setForm({ ...form, email:e.target.value })} /></Field><Field label="Mã số thuế"><input value={form.taxCode} onChange={(e) => setForm({ ...form, taxCode:e.target.value })} /></Field><Field label="Tên người lập hóa đơn"><input value={form.signerName} onChange={(e) => setForm({ ...form, signerName:e.target.value })} /></Field></div><Field label="Địa chỉ"><textarea rows={3} value={form.address} onChange={(e) => setForm({ ...form, address:e.target.value })} /></Field><AssetField label="Ảnh chữ ký" value={form.signatureUrl} onFile={(file) => void upload(file, 'signature')} onClear={() => { void deleteAsset(partner.id, 'signature'); setForm({ ...form, signatureUrl:'' }); }} /></div>
-      <div className="settings-card payment-settings"><div className="settings-card-title"><span>03</span><div><h3>Thông tin thanh toán</h3><p>Để trống toàn bộ nếu không muốn hiển thị khu vực này.</p></div></div><div className="field-grid two"><Field label="Tên ngân hàng"><input value={form.bankName} onChange={(e) => setForm({ ...form, bankName:e.target.value })} placeholder="Ngân hàng Mẫu" /></Field><Field label="Số tài khoản"><input value={form.bankAccount} onChange={(e) => setForm({ ...form, bankAccount:e.target.value })} /></Field></div><Field label="Chủ tài khoản"><input value={form.bankAccountName} onChange={(e) => setForm({ ...form, bankAccountName:e.target.value })} /></Field><AssetField label="QR thanh toán" value={form.qrUrl} onFile={(file) => void upload(file, 'qr')} onClear={() => { void deleteAsset(partner.id, 'qr'); setForm({ ...form, qrUrl:'' }); }} /></div>
+      {isAdmin && <div className="settings-card"><div className="settings-card-title"><span>01</span><div><h3>Thương hiệu</h3><p>Tên và thông tin nhận diện ở đầu/cuối hóa đơn.</p></div></div><div className="field-grid two"><Field label="Tên hiển thị" required><input value={form.displayName} onChange={(e) => setForm({ ...form, displayName:e.target.value })} /></Field><Field label="Prefix số hóa đơn" required><input value={form.prefix} onChange={(e) => setForm({ ...form, prefix:e.target.value.toUpperCase() })} /></Field></div><AssetField label="Logo thương hiệu" value={form.logoUrl} onFile={(file) => void upload(file, 'logo')} onClear={() => { void deleteAsset(partner.id, 'logo'); setForm({ ...form, logoUrl:'' }); }} /></div>}
+      <div className="settings-card"><div className="settings-card-title"><span>{isAdmin ? '02' : '01'}</span><div><h3>Thông tin liên hệ</h3><p>Hiển thị trong footer và phần thông tin đơn vị bán.</p></div></div><div className="field-grid two"><Field label="Số điện thoại"><input value={form.phone} onChange={(e) => setForm({ ...form, phone:e.target.value })} /></Field><Field label="Email"><input type="email" value={form.email} onChange={(e) => setForm({ ...form, email:e.target.value })} /></Field><Field label="Mã số thuế"><input value={form.taxCode} onChange={(e) => setForm({ ...form, taxCode:e.target.value })} /></Field><Field label="Tên người lập hóa đơn"><input value={form.signerName} onChange={(e) => setForm({ ...form, signerName:e.target.value })} /></Field></div><Field label="Địa chỉ"><textarea rows={3} value={form.address} onChange={(e) => setForm({ ...form, address:e.target.value })} /></Field><AssetField label="Ảnh chữ ký" value={form.signatureUrl} onFile={(file) => void upload(file, 'signature')} onClear={() => { void deleteAsset(partner.id, 'signature'); setForm({ ...form, signatureUrl:'' }); }} /></div>
+      <div className="settings-card payment-settings"><div className="settings-card-title"><span>{isAdmin ? '03' : '02'}</span><div><h3>Thông tin thanh toán</h3><p>Để trống toàn bộ nếu không muốn hiển thị khu vực này.</p></div></div><div className="field-grid two"><Field label="Tên ngân hàng"><input value={form.bankName} onChange={(e) => setForm({ ...form, bankName:e.target.value })} placeholder="Ngân hàng Mẫu" /></Field><Field label="Số tài khoản"><input value={form.bankAccount} onChange={(e) => setForm({ ...form, bankAccount:e.target.value })} /></Field></div><Field label="Chủ tài khoản"><input value={form.bankAccountName} onChange={(e) => setForm({ ...form, bankAccountName:e.target.value })} /></Field><AssetField label="QR thanh toán" value={form.qrUrl} onFile={(file) => void upload(file, 'qr')} onClear={() => { void deleteAsset(partner.id, 'qr'); setForm({ ...form, qrUrl:'' }); }} /></div>
     </form>
   </section>;
 }

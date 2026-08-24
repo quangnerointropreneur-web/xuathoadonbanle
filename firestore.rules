@@ -44,10 +44,16 @@ service cloud.firestore {
       allow read: if admin() || ownPartner(partnerId);
       allow create, delete: if admin();
       allow update: if admin() || (ownPartner(partnerId)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['invoice_used', 'updated_at'])
-        && request.resource.data.invoice_used == resource.data.invoice_used + 1
-        && request.resource.data.invoice_used <= resource.data.invoice_limit
-        && resource.data.active == true);
+        && resource.data.active == true
+        && (
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['invoice_used', 'updated_at'])
+            && request.resource.data.invoice_used == resource.data.invoice_used + 1
+            && request.resource.data.invoice_used <= resource.data.invoice_limit)
+          || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'phone', 'email', 'address', 'tax_code', 'signer_name',
+            'bank_name', 'bank_account', 'bank_account_name', 'updated_at'
+          ])
+        ));
     }
 
     match /invoices/{invoiceId} {
@@ -65,12 +71,19 @@ service cloud.firestore {
     match /partnerAssets/{assetId} {
       allow get: if admin() || (activeUser() && assetId.matches('^' + profile().partnerId + '_(logo|signature|qr)$'));
       allow list: if admin();
-      allow create, update: if admin()
+      allow create, update: if (admin()
+          || (activeUser()
+            && request.resource.data.partnerId == profile().partnerId
+            && request.resource.data.type in ['signature', 'qr']
+            && assetId.matches('^' + profile().partnerId + '_(signature|qr)$')))
         && request.resource.data.partnerId is string
         && request.resource.data.type in ['logo', 'signature', 'qr']
         && request.resource.data.dataUrl is string
         && request.resource.data.dataUrl.size() <= 900000;
-      allow delete: if admin();
+      allow delete: if admin() || (activeUser()
+        && resource.data.partnerId == profile().partnerId
+        && resource.data.type in ['signature', 'qr']
+        && assetId.matches('^' + profile().partnerId + '_(signature|qr)$'));
     }
 
     match /quotaLogs/{logId} {
