@@ -1,5 +1,7 @@
 'use client';
 
+/* eslint-disable @next/next/no-img-element -- Invoice assets use tokenized dynamic URLs and must remain raw images for HTML-to-image export. */
+
 import { useEffect, useMemo, useState } from 'react';
 
 type Item = { id: number; name: string; quantity: number; unitPrice: number };
@@ -10,12 +12,17 @@ type Partner = {
 };
 type Invoice = { id: string; invoice_number: string; invoice_date: string; customer_name: string; phone?: string; total: number; exported: number };
 const currency = new Intl.NumberFormat('vi-VN');
+const localDate = () => {
+  const now = new Date();
+  const offset = now.getTimezoneOffset() * 60_000;
+  return new Date(now.getTime() - offset).toISOString().slice(0, 10);
+};
 
 export default function InvoiceApp() {
   const [screen, setScreen] = useState<'create' | 'invoices' | 'partners' | 'settings'>('create');
   const [selectedPartnerId, setSelectedPartnerId] = useState<string | null>(null);
   const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
-  const [invoiceDate] = useState('2026-08-24');
+  const [invoiceDate, setInvoiceDate] = useState(localDate);
   const [customer, setCustomer] = useState({
     name: 'CÔNG TY TNHH MẪU MINH AN', tax: '0100000000',
     address: '123 Đường Mẫu, phường Minh Khai, Thành phố Hà Nội, Việt Nam', phone: '0900 000 000',
@@ -44,7 +51,21 @@ export default function InvoiceApp() {
     setRole(data.role ?? 'PARTNER'); setPartners(data.partners ?? []); setInvoices(data.invoices ?? []);
   };
 
-  useEffect(() => { void loadDashboard(); }, []);
+  useEffect(() => {
+    let active = true;
+    void fetch('/api/dashboard', { cache: 'no-store' })
+      .then(async (response) => ({ response, data: await response.json() as { error?: string; role?: 'ADMIN' | 'PARTNER'; partners?: Partner[]; invoices?: Invoice[] } }))
+      .then(({ response, data }) => {
+        if (!active) return;
+        if (response.status === 401) { window.location.reload(); return; }
+        if (!response.ok) { setNotice(data.error ?? 'Không thể tải dữ liệu.'); return; }
+        setRole(data.role ?? 'PARTNER');
+        setPartners(data.partners ?? []);
+        setInvoices(data.invoices ?? []);
+      })
+      .catch(() => { if (active) setNotice('Không thể tải dữ liệu.'); });
+    return () => { active = false; };
+  }, []);
 
   const logout = async () => {
     await fetch('/api/auth/logout', { method:'POST' });
@@ -116,7 +137,7 @@ export default function InvoiceApp() {
             <SectionTitle number="01" title="Thông tin chung" extra={<span className="saved"><i /> Đã lưu</span>} />
             <div className="field-grid two">
               <Field label="Số hóa đơn"><input value={invoiceNumber} readOnly /></Field>
-              <Field label="Ngày lập"><input type="date" defaultValue="2026-08-24" /></Field>
+              <Field label="Ngày lập"><input type="date" value={invoiceDate} onChange={(event) => { setInvoiceDate(event.target.value); setExportedNumber(null); }} /></Field>
             </div>
             <Divider />
 
@@ -151,13 +172,13 @@ export default function InvoiceApp() {
 
           <aside className={`preview-panel ${mobileTab === 'preview' ? 'mobile-active' : ''}`}>
             <div className="preview-toolbar"><div><i /> Preview trực tiếp</div><div className="zoom"><button>−</button><span>78%</span><button>＋</button></div></div>
-            <InvoicePreview partner={partner} invoiceNumber={invoiceNumber} customer={customer} items={items} subtotal={subtotal} discount={discountAmount} total={total} />
+            <InvoicePreview partner={partner} invoiceNumber={invoiceNumber} invoiceDate={invoiceDate} customer={customer} items={items} subtotal={subtotal} discount={discountAmount} total={total} />
           </aside>
         </div>}
 
         {screen === 'invoices' && <InvoiceHistory invoices={invoices} onCreate={() => setScreen('create')} />}
         {screen === 'partners' && role === 'ADMIN' && <PartnerAdmin partners={partners} onUpdated={loadDashboard} onEdit={(partnerId) => { setSelectedPartnerId(partnerId); setScreen('settings'); }} />}
-        {screen === 'settings' && role === 'ADMIN' && <PartnerSettings partner={partner} onUpdated={loadDashboard} />}
+        {screen === 'settings' && role === 'ADMIN' && <PartnerSettings key={partner.id} partner={partner} onUpdated={loadDashboard} />}
 
         {screen === 'create' && <footer className="action-bar">
           <div className="save-status"><span>✓</span><p><strong>Bản nháp đã được lưu</strong><small>Cập nhật vừa xong</small></p></div>
@@ -237,8 +258,6 @@ function PartnerSettings({ partner, onUpdated }: { partner: Partner; onUpdated: 
   const [newPassword, setNewPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  useEffect(() => { setForm(fromPartner(partner)); setNewPassword(''); setMessage(''); }, [partner.id]);
-
   const save = async (event: React.FormEvent) => {
     event.preventDefault(); setBusy(true); setMessage('');
     const response = await fetch('/api/partners', { method:'PATCH', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ partnerId:partner.id, branding:form }) });
@@ -280,8 +299,8 @@ function AssetField({ label, value, onFile, onClear }: { label:string; value:str
   return <div className="asset-field"><span>{label}</span><div className="asset-control">{value ? <img src={value} alt={label} /> : <div className="asset-empty">Ảnh chưa được tải</div>}<label className="upload-button">Chọn ảnh<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) onFile(file); event.target.value=''; }} /></label>{value && <button type="button" onClick={onClear}>Xóa</button>}</div></div>;
 }
 
-function InvoicePreview({ partner, invoiceNumber, customer, items, subtotal, discount, total }: {
-  partner: Partner; invoiceNumber: string; customer: { name: string; tax: string; address: string; phone: string }; items: Item[]; subtotal: number; discount: number; total: number;
+function InvoicePreview({ partner, invoiceNumber, invoiceDate, customer, items, subtotal, discount, total }: {
+  partner: Partner; invoiceNumber: string; invoiceDate: string; customer: { name: string; tax: string; address: string; phone: string }; items: Item[]; subtotal: number; discount: number; total: number;
 }) {
   return <article className="invoice-paper" id="invoice-preview">
     <div className="invoice-accent" />
@@ -289,7 +308,7 @@ function InvoicePreview({ partner, invoiceNumber, customer, items, subtotal, dis
       <div className="issuer"><div className="invoice-logo">{partner.logo_url ? <img src={partner.logo_url} alt="Logo" /> : partner.display_name.charAt(0)}</div><div><strong>{partner.display_name}</strong>{partner.address && <small>{partner.address}</small>}</div></div>
       <div className="invoice-title"><h2>HÓA ĐƠN BÁN LẺ</h2><span>RETAIL INVOICE</span></div>
     </header>
-    <section className="invoice-meta"><div><small>SỐ HÓA ĐƠN</small><strong>{invoiceNumber}</strong></div><div><small>NGÀY LẬP</small><strong>24 tháng 08, 2026</strong></div></section>
+    <section className="invoice-meta"><div><small>SỐ HÓA ĐƠN</small><strong>{invoiceNumber}</strong></div><div><small>NGÀY LẬP</small><strong>{new Intl.DateTimeFormat('vi-VN', { day:'2-digit', month:'2-digit', year:'numeric' }).format(new Date(`${invoiceDate}T00:00:00`))}</strong></div></section>
     <section className="customer-block"><small>KHÁCH HÀNG</small><h3>{customer.name || 'Tên khách hàng'}</h3>{customer.tax && <p>MST: <strong>{customer.tax}</strong></p>}{customer.address && <p>{customer.address}</p>}{customer.phone && <p>Điện thoại: {customer.phone}</p>}</section>
     <table className="invoice-table"><thead><tr><th>STT</th><th>SẢN PHẨM</th><th>SL</th><th>ĐƠN GIÁ</th><th>THÀNH TIỀN</th></tr></thead><tbody>
       {items.map((item, index) => <tr key={item.id}><td>{String(index + 1).padStart(2, '0')}</td><td>{item.name || 'Sản phẩm mới'}</td><td>{item.quantity}</td><td>{currency.format(item.unitPrice)} đ</td><td>{currency.format(item.quantity * item.unitPrice)} đ</td></tr>)}

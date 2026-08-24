@@ -1,29 +1,28 @@
-import { env } from 'cloudflare:workers';
-import { ensureDatabase } from '@/db/setup';
+import { adminDb } from '@/lib/firebase-admin';
 import { currentIdentity } from '../_auth';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(request: Request) {
+export async function GET(request:Request) {
   const identity = await currentIdentity(request);
-  if (!identity) return Response.json({ error: 'Bạn cần đăng nhập.' }, { status: 401 });
-  await ensureDatabase();
-  const db = env.DB;
-  const user = await db.prepare('SELECT id,email,username,role,active FROM users WHERE id=?').bind(identity.id).first<{ id:string; email:string; username:string; role:string; active:number }>();
-  if (!user) return Response.json({ error:'Tài khoản không tồn tại.' }, { status:401 });
-  if (!user.active) return Response.json({ error: 'Tài khoản đã bị khóa.' }, { status: 403 });
-
-  const isAdmin = user.role === 'ADMIN';
-  const partners = isAdmin
-    ? (await db.prepare('SELECT * FROM partners ORDER BY created_at DESC').all()).results
-    : (await db.prepare('SELECT * FROM partners WHERE user_id=?').bind(user.id).all()).results;
-  const partnerIds = partners.map((partner) => String((partner as Record<string, unknown>).id));
-  const activePartnerId = partnerIds[0] ?? '';
-  const invoices = activePartnerId
-    ? (await db.prepare('SELECT id,invoice_number,invoice_date,customer_name,phone,total,exported,exported_at FROM invoices WHERE partner_id=? ORDER BY created_at DESC LIMIT 100').bind(activePartnerId).all()).results
-    : [];
-  const logs = isAdmin && activePartnerId
-    ? (await db.prepare('SELECT * FROM quota_logs WHERE partner_id=? ORDER BY created_at DESC LIMIT 20').bind(activePartnerId).all()).results
-    : [];
-  return Response.json({ user, role: user.role, partners, activePartnerId, invoices, quotaLogs: logs });
+  if (!identity) return Response.json({ error:'Bạn cần đăng nhập.' }, { status:401 });
+  const partnerSnapshot = identity.role === 'ADMIN'
+    ? await adminDb.collection('partners').get()
+    : await adminDb.collection('partners').where('user_id', '==', identity.id).get();
+  const partners = partnerSnapshot.docs.map((document) => ({ id:document.id, ...document.data() })) as Array<Record<string,unknown>>;
+  partners.sort((left, right) => String(right.created_at ?? '').localeCompare(String(left.created_at ?? '')));
+  const activePartnerId = String(partners[0]?.id ?? '');
+  let invoices:Array<Record<string,unknown>> = [];
+  let quotaLogs:Array<Record<string,unknown>> = [];
+  if (activePartnerId) {
+    const invoiceSnapshot = await adminDb.collection('invoices').where('partner_id', '==', activePartnerId).limit(100).get();
+    invoices = invoiceSnapshot.docs.map((document) => ({ id:document.id, ...document.data() }));
+    invoices.sort((left, right) => String(right.created_at ?? '').localeCompare(String(left.created_at ?? '')));
+    if (identity.role === 'ADMIN') {
+      const logSnapshot = await adminDb.collection('quotaLogs').where('partner_id', '==', activePartnerId).limit(20).get();
+      quotaLogs = logSnapshot.docs.map((document) => ({ id:document.id, ...document.data() }));
+      quotaLogs.sort((left, right) => String(right.created_at ?? '').localeCompare(String(left.created_at ?? '')));
+    }
+  }
+  return Response.json({ user:identity, role:identity.role, partners, activePartnerId, invoices, quotaLogs }, { headers:{ 'Cache-Control':'no-store' } });
 }

@@ -1,25 +1,37 @@
-import { env } from 'cloudflare:workers';
-import { ensureDatabase } from '@/db/setup';
-import { createSession, hashPassword, sameOrigin, validLoginId, validPassword } from '../../_auth';
+import { adminAuth, adminDb } from '@/lib/firebase-admin';
+import { accountEmail, normalizeLoginId, validLoginId, validPassword } from '@/lib/account';
+import { sameOrigin } from '../../_auth';
 
 export async function POST(request:Request) {
   if (!sameOrigin(request)) return Response.json({ error:'Yêu cầu không hợp lệ.' }, { status:403 });
-  await ensureDatabase();
-  const configured = await env.DB.prepare("SELECT id FROM users WHERE role='ADMIN' AND password_hash IS NOT NULL LIMIT 1").first();
-  if (configured) return Response.json({ error:'Tài khoản Admin đã được khởi tạo.' }, { status:409 });
-  const body = await request.json() as { loginId?:string; password?:string };
-  const loginId = body.loginId?.trim(); const password = body.password ?? '';
-  if (!loginId || !validLoginId(loginId)) return Response.json({ error:'ID gồm 4–32 ký tự: chữ, số, dấu chấm, gạch ngang hoặc gạch dưới.' }, { status:400 });
+  const body = await request.json() as { loginId?:string; password?:string; setupKey?:string };
+  const loginId = normalizeLoginId(body.loginId ?? ''); const password = body.password ?? '';
+  const expectedSetupKey = process.env.ADMIN_SETUP_KEY;
+  if (process.env.NODE_ENV === 'production' && !expectedSetupKey) return Response.json({ error:'Hệ thống chưa được cấu hình mã khởi tạo Admin.' }, { status:503 });
+  if (expectedSetupKey && body.setupKey !== expectedSetupKey) return Response.json({ error:'Mã khởi tạo không đúng.' }, { status:403 });
+  if (!validLoginId(loginId)) return Response.json({ error:'ID gồm 4–32 ký tự: chữ, số, dấu chấm, gạch ngang hoặc gạch dưới.' }, { status:400 });
   if (!validPassword(password)) return Response.json({ error:'Mật khẩu cần từ 10 đến 128 ký tự.' }, { status:400 });
-  const duplicate = await env.DB.prepare(`SELECT id FROM users WHERE lower(username)=lower(?) UNION SELECT id FROM partners WHERE lower(username)=lower(?) LIMIT 1`).bind(loginId, loginId).first();
-  if (duplicate) return Response.json({ error:'ID đăng nhập đã được sử dụng.' }, { status:409 });
-  const credentials = await hashPassword(password); const now = new Date().toISOString();
-  const existing = await env.DB.prepare("SELECT id FROM users WHERE role='ADMIN' ORDER BY created_at LIMIT 1").first<{ id:string }>();
-  const userId = existing?.id ?? crypto.randomUUID();
-  if (existing) {
-    await env.DB.prepare('UPDATE users SET username=?,password_hash=?,password_salt=?,password_iterations=?,active=1 WHERE id=?').bind(loginId, credentials.hash, credentials.salt, credentials.iterations, userId).run();
-  } else {
-    await env.DB.prepare("INSERT INTO users (id,email,username,password_hash,password_salt,password_iterations,role,active,created_at) VALUES (?,?,?,?,?,?,'ADMIN',1,?)").bind(userId, `${loginId}@local.invalid`, loginId, credentials.hash, credentials.salt, credentials.iterations, now).run();
+  if ((await adminDb.collection('system').doc('setup').get()).exists) return Response.json({ error:'Tài khoản Admin đã được khởi tạo.' }, { status:409 });
+
+  const authUser = await adminAuth.createUser({ email:accountEmail(loginId), password, displayName:'Quản trị viên', disabled:false });
+  const now = new Date().toISOString(); const partnerId = crypto.randomUUID();
+  try {
+    await adminAuth.setCustomUserClaims(authUser.uid, { role:'ADMIN' });
+    await adminDb.runTransaction(async (transaction) => {
+      const setupRef = adminDb.collection('system').doc('setup');
+      if ((await transaction.get(setupRef)).exists) throw new Error('already-setup');
+      transaction.create(setupRef, { initializedAt:now, adminUserId:authUser.uid });
+      transaction.create(adminDb.collection('users').doc(authUser.uid), { username:loginId, role:'ADMIN', active:true, createdAt:now, lastLoginAt:null });
+      transaction.create(adminDb.collection('partners').doc(partnerId), {
+        id:partnerId, user_id:null, username:'demo.partner', display_name:'CỬA HÀNG MẪU MINH AN', invoice_prefix:'DEMO', tagline:null,
+        logo_url:null, phone:'0900 000 000', email:'hello@example.com', address:'123 Đường Mẫu, Hà Nội, Việt Nam', tax_code:null,
+        signer_name:'Nguyễn Văn A', signature_url:null, bank_name:'NGÂN HÀNG MẪU', bank_account:'0000 000 000', bank_account_name:'NGUYEN VAN A', qr_url:null,
+        invoice_limit:100, invoice_used:0, active:true, created_at:now, updated_at:now,
+      });
+    });
+  } catch (error) {
+    await adminAuth.deleteUser(authUser.uid).catch(() => undefined);
+    return Response.json({ error:String(error).includes('already-setup') ? 'Tài khoản Admin đã được khởi tạo.' : 'Không thể khởi tạo Admin.' }, { status:409 });
   }
-  return Response.json({ success:true }, { headers:{ 'Set-Cookie':await createSession(userId, request), 'Cache-Control':'no-store' } });
+  return Response.json({ customToken:await adminAuth.createCustomToken(authUser.uid) }, { status:201, headers:{ 'Cache-Control':'no-store' } });
 }

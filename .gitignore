@@ -28,6 +28,7 @@ yarn-error.log*
 
 # local environment
 .env*
+!.env.example
 
 # deployment and generated files
 .vercel
@@ -36,3 +37,7 @@ next-env.d.ts
 /.wrangler/
 /outputs/
 /work/
+/.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*

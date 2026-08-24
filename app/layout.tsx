@@ -1,11 +1,8 @@
 import type { Metadata } from 'next';
-import { Manrope } from 'next/font/google';
 import './globals.css';
 
-const manrope = Manrope({ variable: '--font-manrope', subsets: ['latin', 'vietnamese'] });
-
 export const metadata: Metadata = {
-  metadataBase: new URL('https://nero-invoice-vn.quangnero-introprene.chatgpt.site'),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'https://hoadonbanle-ce534.web.app'),
   title: 'NERO Invoice — Tạo hóa đơn bán lẻ',
   description: 'Tạo, quản lý và xuất hóa đơn bán lẻ nhanh chóng.',
   openGraph: {
@@ -20,5 +17,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="vi"><body className={manrope.variable}>{children}</body></html>;
+  return <html lang="vi"><body>{children}</body></html>;
 }
