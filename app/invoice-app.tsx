@@ -55,7 +55,7 @@ export default function InvoiceApp() {
     let active = true;
     void fetchDashboard()
       .then((data) => { if (active) { setRole(data.role); setPartners(data.partners); setInvoices(data.invoices); } })
-      .catch(() => { if (active) setNotice('Không thể tải dữ liệu.'); });
+      .catch((error) => { if (active) setNotice(error instanceof Error ? error.message : 'Không thể tải dữ liệu.'); });
     return () => { active = false; };
   }, []);
 

@@ -32,14 +32,17 @@ async function assetUrl(partnerId:string, type:'logo'|'signature'|'qr') {
 
 export async function loadDashboard():Promise<Dashboard> {
   const profile = await requireUser();
-  const partnerSnapshot = profile.role === 'ADMIN'
-    ? await getDocs(collection(db, 'partners'))
-    : await getDocs(query(collection(db, 'partners'), where('user_id', '==', profile.uid), limit(1)));
-  const partners = await Promise.all(partnerSnapshot.docs.map(async (item) => {
+  const partnerDocuments = profile.role === 'ADMIN'
+    ? (await getDocs(collection(db, 'partners'))).docs
+    : profile.partnerId
+      ? [await getDoc(doc(db, 'partners', profile.partnerId))]
+      : [];
+  const partners = await Promise.all(partnerDocuments.filter((item) => item.exists()).map(async (item) => {
     const partner = { id:item.id, ...item.data() } as Partner;
     const [logo, signature, qrCode] = await Promise.all([assetUrl(item.id, 'logo'), assetUrl(item.id, 'signature'), assetUrl(item.id, 'qr')]);
     return { ...partner, logo_url:logo || undefined, signature_url:signature || undefined, qr_url:qrCode || undefined };
   }));
+  if (profile.role === 'PARTNER' && !partners.length) throw new Error('Tài khoản chưa được liên kết với cấu hình đối tác. Vui lòng liên hệ Admin.');
   partners.sort((a,b) => String((b as Partner & { created_at?:string }).created_at ?? '').localeCompare(String((a as Partner & { created_at?:string }).created_at ?? '')));
   const partnerId = partners[0]?.id;
   const invoices = partnerId
